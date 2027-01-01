@@ -1,12 +1,34 @@
 /* SPDX-License-Identifier: MIT */
 'use strict';
 
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const MAX_FILE_SIZE = 2 * 1024 * 1024;
+
 function validatePath(file) {
     if (typeof file !== 'string' || !file || /[\\\x00-\x1f\x7f:*?"<>|]/.test(file) ||
         file.split('/').some(part => !part || part === '.' || part === '..' || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
         throw new Error(`Unsupported project-relative path: ${JSON.stringify(file)}.`);
     }
     return file;
+}
+
+async function resolveProjectFile(folder, file) {
+    validatePath(file);
+    const [root, actual] = await Promise.all([fs.realpath(folder), fs.realpath(path.join(folder, ...file.split('/')))]);
+    const expected = path.join(root, ...file.split('/'));
+    const normalize = value => process.platform === 'win32' ? value.toLowerCase() : value;
+    if (normalize(actual) !== normalize(expected)) throw new Error(`${file}: symbolic links and path aliases are unsupported.`);
+    return actual;
+}
+
+function validateFile(file, isFile, size) {
+    if (!isFile || size > MAX_FILE_SIZE) throw new Error(`${file}: choose a text file no larger than 2 MiB.`);
+}
+
+function validateText(file, text) {
+    if (text.includes('\0') || Buffer.byteLength(text, 'utf8') > MAX_FILE_SIZE) throw new Error(`${file}: binary or oversized documents are unsupported.`);
 }
 
 function locate(text, pattern, description) {
@@ -78,4 +100,4 @@ function selectionPattern(text, start, end) {
     return pattern;
 }
 
-module.exports = { validatePath, locate, checkOverlaps, selectionPattern, literalPattern, defaultLocation };
+module.exports = { MAX_FILE_SIZE, validatePath, resolveProjectFile, validateFile, validateText, locate, checkOverlaps, selectionPattern, literalPattern, defaultLocation };

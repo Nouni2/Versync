@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+if [ -z "$VERSYNC_NODE" ] || [ -z "$VERSYNC_CLI" ]; then
+    echo 'versync: this command needs a VS Code session with Versync. Open a new integrated terminal.' >&2
+    exit 3
+fi
+# VS Code's desktop executable behaves as Node.js only when this variable is set.
+export ELECTRON_RUN_AS_NODE=1
+exec "$VERSYNC_NODE" "$VERSYNC_CLI" "$@"

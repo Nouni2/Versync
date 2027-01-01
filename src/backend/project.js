@@ -2,16 +2,13 @@
 'use strict';
 
 const vscode = require('vscode');
-const path = require('node:path');
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
-const { validateDefinition, metadataComponent } = require('./definition');
-const { property } = require('./json');
-const { validatePath, locate, checkOverlaps, selectionPattern, defaultLocation } = require('./locations');
-const { FORMATS, validateVersion, parseVersion, formatVersion } = require('./version');
+const { metadataComponent } = require('./definition');
+const { validatePath, resolveProjectFile, validateFile, validateText, locate, selectionPattern, defaultLocation } = require('./locations');
+const { inspectDefinition, validateProjectedChanges, planVersions, verifyEntries } = require('./planning');
+const { FORMATS, validateVersion, formatVersion } = require('./version');
 const { CONFIG_FILE } = require('./configuration');
-
-const MAX_FILE_SIZE = 2 * 1024 * 1024;
 
 function identity(uri) {
     const value = uri.toString();
@@ -32,11 +29,7 @@ async function openProjectFile(folder, file, documents = new Map()) {
     validatePath(file);
     let uri = vscode.Uri.joinPath(folder.uri, ...file.split('/'));
     if (uri.scheme === 'file') {
-        const [root, actual] = await Promise.all([fs.realpath(folder.uri.fsPath), fs.realpath(uri.fsPath)]);
-        const expected = path.join(root, ...file.split('/'));
-        const normalize = value => process.platform === 'win32' ? value.toLowerCase() : value;
-        if (normalize(actual) !== normalize(expected)) throw new Error(`${file}: symbolic links and path aliases are unsupported.`);
-        uri = vscode.Uri.file(actual);
+        uri = vscode.Uri.file(await resolveProjectFile(folder.uri.fsPath, file));
     } else {
         let parent = folder.uri;
         for (const segment of file.split('/')) {
@@ -48,10 +41,10 @@ async function openProjectFile(folder, file, documents = new Map()) {
     const key = identity(uri);
     if (documents.has(key)) return documents.get(key);
     const stat = await vscode.workspace.fs.stat(uri);
-    if (!(stat.type & vscode.FileType.File) || stat.size > MAX_FILE_SIZE) throw new Error(`${file}: choose a text file no larger than 2 MiB.`);
+    validateFile(file, stat.type & vscode.FileType.File, stat.size);
     const document = await vscode.workspace.openTextDocument(uri);
     const text = document.getText();
-    if (text.includes('\0') || Buffer.byteLength(text, 'utf8') > MAX_FILE_SIZE) throw new Error(`${file}: binary or oversized documents are unsupported.`);
+    validateText(file, text);
     const snapshot = { folder, uri: document.uri, file, document, text, version: document.version, stat };
     documents.set(key, snapshot);
     return snapshot;
@@ -70,63 +63,22 @@ function range(snapshot, start = 0, end = start) {
 }
 
 async function inspectProject(folder, definition) {
-    validateDefinition(definition);
-    const result = { folder, definition, documents: new Map(), components: [], issues: [] };
+    const documents = new Map();
+    let configuration;
     if (definition.fileConfiguration) {
         const file = definition.fileConfiguration;
-        result.documents.set(identity(file.uri), { ...file, folder, file: CONFIG_FILE });
+        configuration = { ...file, folder, file: CONFIG_FILE };
+        documents.set(identity(file.uri), configuration);
     }
-    for (const component of definition.components) {
-        const report = { component, version: undefined, entries: [], issues: [] };
-        result.components.push(report);
-        const locations = [{ ...component.source, source: true }, ...component.targets.map((target, index) => ({ ...target, source: false, index }))];
-        for (const location of locations) {
-            const caption = `${component.name} ${location.source ? 'source' : 'target ' + (location.index + 1)} (${location.file})`;
-            try {
-                const snapshot = await openProjectFile(folder, location.file, result.documents);
-                const capture = locate(snapshot.text, location.pattern, caption);
-                report.entries.push({ ...location, ...capture, caption, componentId: component.id, snapshot, range: range(snapshot, capture.start, capture.end) });
-            } catch (error) {
-                const message = error.message.startsWith(caption + ':') ? error.message : `${caption}: ${error.message}`;
-                report.issues.push({ severity: 'error', message, uri: vscode.Uri.joinPath(folder.uri, ...location.file.split('/')), range: new vscode.Range(0, 0, 0, 0) });
-            }
-        }
-        const source = report.entries.find(entry => entry.source);
-        if (source) {
-            try {
-                validateVersion(source.value);
-                if (component.rules) parseVersion(source.value);
-                report.version = source.value;
-            } catch (error) {
-                report.issues.push({ severity: 'error', message: `${component.name}: ${error.message}`, uri: source.snapshot.uri, range: source.range });
-            }
-        }
-        if (definition.fileConfiguration && metadataComponent(definition)?.id === component.id) {
-            const snapshot = result.documents.get(identity(definition.fileConfiguration.uri));
-            const capture = property(snapshot.text, ['metadata', 'version']);
-            report.entries.push({ file: CONFIG_FILE, metadata: true, source: false, index: 'metadata', format: 'plain',
-                caption: `${component.name} metadata.version (${CONFIG_FILE})`, componentId: component.id,
-                ...capture, snapshot, range: range(snapshot, capture.start, capture.end) });
-        }
-        if (report.version) {
-            for (const entry of report.entries.filter(item => !item.source)) {
-                try {
-                    entry.expected = formatVersion(report.version, entry.format);
-                    if (entry.value !== entry.expected) report.issues.push({ severity: 'warning', message: `${entry.caption}: expected ${JSON.stringify(entry.expected)}, found ${JSON.stringify(entry.value)}.`, uri: entry.snapshot.uri, range: entry.range });
-                } catch (error) {
-                    report.issues.push({ severity: 'error', message: `${entry.caption}: ${error.message}`, uri: entry.snapshot.uri, range: entry.range });
-                }
-            }
-        }
-        result.issues.push(...report.issues);
+    const inspection = await inspectDefinition(definition, { documents, configuration, open: file => openProjectFile(folder, file, documents) });
+    for (const entry of inspection.components.flatMap(report => report.entries)) entry.range = range(entry.snapshot, entry.start, entry.end);
+    for (const issue of inspection.issues) {
+        const snapshot = issue.entry?.snapshot || issue.snapshot;
+        issue.uri = snapshot ? snapshot.uri : vscode.Uri.joinPath(folder.uri, ...issue.file.split('/'));
+        issue.range = issue.entry ? issue.entry.range : new vscode.Range(0, 0, 0, 0);
     }
-    const entries = result.components.flatMap(report => report.entries);
-    for (const snapshot of result.documents.values()) {
-        try { checkOverlaps(entries.filter(entry => entry.snapshot === snapshot), snapshot.file); }
-        catch (error) { result.issues.push({ severity: 'error', message: error.message, uri: snapshot.uri, range: range(snapshot) }); }
-    }
-    assertUnchanged(result.documents);
-    return result;
+    assertUnchanged(documents);
+    return { folder, ...inspection };
 }
 
 async function ensureWritable(snapshot) {
@@ -139,52 +91,12 @@ async function ensureWritable(snapshot) {
     if (stat.mtime !== snapshot.stat.mtime || stat.size !== snapshot.stat.size) throw new Error(`${snapshot.file}: the file changed on disk. Review a new preview.`);
 }
 
-function validateProjectedChanges(inspection, changes) {
-    const texts = new Map();
-    for (const snapshot of inspection.documents.values()) {
-        const edits = changes.filter(change => change.snapshot === snapshot).sort((a, b) => b.start - a.start);
-        if (!edits.length) continue;
-        let text = snapshot.text;
-        for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
-        for (const entry of inspection.components.flatMap(report => report.entries).filter(entry => entry.snapshot === snapshot)) {
-            const change = edits.find(edit => edit.componentId === entry.componentId && edit.source === entry.source && edit.index === entry.index);
-            const expected = change ? change.next : entry.value;
-            const offset = edits.filter(edit => edit.end <= entry.start).reduce((sum, edit) => sum + edit.replacement.length - (edit.end - edit.start), 0);
-            const projected = entry.metadata ? property(text, ['metadata', 'version']) : locate(text, entry.pattern, entry.caption);
-            const length = entry.metadata ? JSON.stringify(expected).length : expected.length;
-            if (projected.value !== expected || projected.start !== entry.start + offset || projected.end !== entry.start + offset + length) {
-                throw new Error(`${entry.caption}: its pattern would no longer identify the same field after this update. Edit the pattern first.`);
-            }
-        }
-        texts.set(snapshot, text);
-    }
-    return texts;
-}
-
 async function planChanges(folder, definition, requests) {
-    if (!Array.isArray(requests) || !requests.length) throw new Error('Choose at least one component.');
     if (metadataComponent(definition) && !definition.fileConfiguration) throw new Error('Open Project Configuration to track metadata.version in the project JSON file.');
     const inspection = await inspectProject(folder, definition);
-    const error = inspection.issues.find(issue => issue.severity === 'error');
-    if (error) throw new Error(error.message);
-    const changes = [], ids = new Set(), versions = [];
-    for (const request of requests) {
-        if (ids.has(request.id)) throw new Error('A component was selected more than once.');
-        ids.add(request.id);
-        const report = inspection.components.find(item => item.component.id === request.id);
-        if (!report) throw new Error('The selected component no longer exists.');
-        if (report.version !== request.previous) throw new Error(`${report.component.name}: the source version changed. Reopen the version action.`);
-        validateVersion(request.next);
-        if (report.component.rules) parseVersion(request.next);
-        versions.push({ name: report.component.name, previous: report.version, next: request.next });
-        for (const entry of report.entries) {
-            const next = entry.source ? request.next : formatVersion(request.next, entry.format);
-            if (entry.value !== next) changes.push({ ...entry, next, replacement: entry.metadata ? JSON.stringify(next) : next });
-        }
-    }
-    validateProjectedChanges(inspection, changes);
+    const plan = planVersions(inspection, requests);
     assertUnchanged(inspection.documents);
-    return { ...inspection, changes, versions };
+    return plan;
 }
 
 async function applyChanges(plan, selected = plan.changes) {
@@ -221,13 +133,7 @@ async function applyChanges(plan, selected = plan.changes) {
         const entries = plan.components.flatMap(report => report.entries);
         for (const snapshot of affected) {
             if (snapshot.document.isClosed || snapshot.document.isDirty) throw new Error(`${snapshot.file}: the document changed or closed during saving.`);
-            const text = snapshot.document.getText();
-            for (const entry of entries.filter(entry => entry.snapshot === snapshot)) {
-                const change = selected.find(change => change.componentId === entry.componentId && change.source === entry.source && change.index === entry.index);
-                const expected = change ? change.next : entry.value;
-                const actual = entry.metadata ? property(text, ['metadata', 'version']) : locate(text, entry.pattern, entry.caption);
-                if (actual.value !== expected) throw new Error(`${entry.caption}: the version changed during saving. Review the saved file.`);
-            }
+            verifyEntries(snapshot.document.getText(), entries.filter(entry => entry.snapshot === snapshot), selected);
         }
     } catch (error) {
         const confirmed = [...saved].filter(snapshot => !snapshot.document.isClosed && !snapshot.document.isDirty);

@@ -10,6 +10,7 @@ const { identity, inspectProject, planChanges, applyChanges, discoverTargets, as
 const { input, patternLocation, selectedLocation, sourceLocation, chooseFormat, chooseRules, definitionLocation, formatLabel, formatChoices } = require('./configuration');
 const { createView } = require('./view');
 const { createPreview } = require('./preview');
+const { createAgents } = require('./agents');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -21,6 +22,7 @@ function createController(context) {
     const selectionKey = folder => 'selected:' + identity(folder.uri);
     const view = createView(reports, folder => context.workspaceState.get(selectionKey(folder)));
     const preview = createPreview();
+    const agents = createAgents(context);
 
     function write(action) {
         const result = pendingWrite.then(() => {
@@ -42,6 +44,9 @@ function createController(context) {
         }] : [] }; }
         if (!disposed && generations.get(key) === generation && vscode.workspace.workspaceFolders?.some(item => identity(item.uri) === key)) {
             reports.set(key, result); view.refresh();
+            if (result.definition?.fileConfiguration && result.components.length) {
+                agents.propose(folder).catch(error => vscode.window.showErrorMessage(`Versync: ${error.message}`));
+            }
         }
         return result;
     }
@@ -467,6 +472,7 @@ function createController(context) {
             { label: '$(edit) Change version prefix', action: 'prefix' },
             { label: 'Add component', action: 'add' }, { label: 'Manage component', action: 'component' },
             { label: 'Export setup', action: 'export' }, { label: 'Import setup', action: 'import' },
+            { label: 'AI agents', description: 'Tell agents about the versync command', action: 'agents' },
             { label: 'Use a saved setup…', action: 'associate' }, { label: 'Reset project setup', action: 'reset' }
         ], { title: `Manage project: ${folder.name}`, placeHolder: 'Search project actions' });
         if (!action) return;
@@ -475,6 +481,7 @@ function createController(context) {
         if (action.action === 'prefix') return changeVersionPrefix(folder);
         if (action.action === 'add') return addComponent({ folder });
         if (action.action === 'component') return manageComponent({ folder });
+        if (action.action === 'agents') return agents.manage(folder);
         if (['export', 'import'].includes(action.action)) return transfer({ folder }, action.action);
         if (action.action === 'reset') {
             const expected = await storage.read(folder.uri);
@@ -533,6 +540,7 @@ function createController(context) {
         'versync.synchronize': node => versionAction(node, 'sync'),
         'versync.updateTogether': updateTogether, 'versync.check': check, 'versync.manage': manageProject,
         'versync.manageComponent': manageComponent, 'versync.editTarget': editTarget,
+        'versync.agents': node => agents.manage(node?.folder || vscode.workspace.workspaceFolders?.[0]),
         'versync.exportSetup': node => transfer(node, 'export'), 'versync.importSetup': node => transfer(node, 'import'),
         'versync.copyTag': async node => {
             const folder = await chooseFolder(node); if (!folder) return;

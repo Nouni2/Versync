@@ -3,7 +3,7 @@
 
 const { validateDefinition } = require('./definition');
 const vscode = require('vscode');
-const { CONFIG_FILE, parseConfiguration, serializeConfiguration } = require('./configuration');
+const { CONFIG_FILE, readConfiguration, serializeConfiguration } = require('./configuration');
 const { openProjectFile, inspectProject, assertUnchanged } = require('./project');
 
 const PREFIX = 'project:';
@@ -31,10 +31,7 @@ function createStorage(state) {
             document = snapshot.document; stat = snapshot.stat; resolvedUri = snapshot.uri;
         }
         const text = document.getText();
-        if (Buffer.byteLength(text, 'utf8') > 2 * 1024 * 1024) throw new Error(`${CONFIG_FILE}: configuration exceeds 2 MiB.`);
-        let raw, definition;
-        try { raw = JSON.parse(text); definition = parseConfiguration(raw); }
-        catch (error) { throw new Error(`${CONFIG_FILE}: ${error.message}`); }
+        const { raw, definition } = readConfiguration(text);
         const file = { uri: resolvedUri, document, version: document.version, text, stat, raw, definition };
         Object.defineProperty(definition, 'fileConfiguration', { value: file });
         return file;

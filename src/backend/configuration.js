@@ -3,7 +3,7 @@
 
 const { createHash } = require('node:crypto');
 const { validateDefinition } = require('./definition');
-const { validatePath, literalPattern, defaultLocation } = require('./locations');
+const { MAX_FILE_SIZE, validatePath, literalPattern, defaultLocation } = require('./locations');
 
 const CONFIG_FILE = '.vscode/versync.json';
 const componentId = name => createHash('sha256').update(name).digest('hex');
@@ -55,6 +55,14 @@ function parseConfiguration(value) {
         ...(value.statusBarPrefix !== undefined ? { statusBarPrefix: value.statusBarPrefix } : {}) });
 }
 
+function readConfiguration(text) {
+    if (Buffer.byteLength(text, 'utf8') > MAX_FILE_SIZE) throw new Error(`${CONFIG_FILE}: configuration exceeds 2 MiB.`);
+    try {
+        const raw = JSON.parse(text);
+        return { raw, definition: parseConfiguration(raw) };
+    } catch (error) { throw new Error(`${CONFIG_FILE}: ${error.message}`); }
+}
+
 function serializeConfiguration(definition, previous = { components: {} }) {
     validateDefinition(definition);
     const oldLocations = Object.values(previous.components).flatMap(component => [component.source, ...(component.targets || [])]);
@@ -87,4 +95,4 @@ function serializeConfiguration(definition, previous = { components: {} }) {
     }])) };
 }
 
-module.exports = { CONFIG_FILE, componentId, parseConfiguration, serializeConfiguration };
+module.exports = { CONFIG_FILE, componentId, parseConfiguration, readConfiguration, serializeConfiguration };

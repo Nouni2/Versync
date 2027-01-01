@@ -31,21 +31,29 @@ function property(text, keys) {
         while (cursor < text.length && !/[\s,}\]]/.test(text[cursor])) cursor++;
         return cursor;
     }
-    let start = whitespace(0), end = text.length;
+    // itemStart includes the property name; start and end enclose only the value. Numeric keys select array items.
+    let start = whitespace(0), end = text.length, itemStart = start;
     for (const key of keys) {
-        if (text[start] !== '{') throw new Error(`Missing JSON property: ${keys.join('.')}.`);
-        let cursor = whitespace(start + 1), found;
-        while (cursor < end && text[cursor] !== '}') {
-            const keyEnd = stringEnd(cursor), name = JSON.parse(text.slice(cursor, keyEnd));
-            const valueStart = whitespace(whitespace(keyEnd) + 1), valueStop = valueEnd(valueStart);
-            if (name === key) found = { start: valueStart, end: valueStop };
+        const list = typeof key === 'number';
+        if (text[start] !== (list ? '[' : '{')) throw new Error(`Missing JSON property: ${keys.join('.')}.`);
+        let cursor = whitespace(start + 1), index = 0, found;
+        while (cursor < end && text[cursor] !== (list ? ']' : '}')) {
+            const position = cursor;
+            let name = index++;
+            if (!list) {
+                const keyEnd = stringEnd(cursor);
+                name = JSON.parse(text.slice(cursor, keyEnd));
+                cursor = whitespace(whitespace(keyEnd) + 1);
+            }
+            const valueStop = valueEnd(cursor);
+            if (name === key) found = { itemStart: position, start: cursor, end: valueStop };
             cursor = whitespace(valueStop);
             if (text[cursor] === ',') cursor = whitespace(cursor + 1);
         }
         if (!found) throw new Error(`Missing JSON property: ${keys.join('.')}.`);
-        ({ start, end } = found);
+        ({ itemStart, start, end } = found);
     }
-    return { start, end, value: JSON.parse(text.slice(start, end)) };
+    return { itemStart, start, end, value: JSON.parse(text.slice(start, end)) };
 }
 
 module.exports = { property };
