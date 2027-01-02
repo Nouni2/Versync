@@ -1,4 +1,4 @@
-# Versync v1.3.0
+# Versync v1.4.0
 
 <p align="center">
   <img src="docs/images/versync-version.png" alt="The versync command showing its name and version in a terminal" width="640">
@@ -58,6 +58,19 @@ Apply every change to keep the source, targets and metadata version synchronized
 Both use the component's semantic versioning rules and show the resulting versions before you choose.
 
 Downgrading a core number resets the numbers after it to zero and removes prerelease and build suffixes: `2.3.4` can become `2.3.3`, `2.2.0` or `1.0.0`. A prerelease counter can be decreased while it is above zero. Downgrade calculates a lower version; it does not restore previous file contents. Use **Enter Version** for a specific version.
+
+### Version reminder
+
+Versync can remind you to change the version when you start new work on a version that is already committed. The reminder appears at the first new change after a commit, offers **Bump** or **Enter Version**, and never blocks a commit or push. Ignoring it keeps it quiet until the next commit.
+
+It is off by default. Turn on **Versync: Version Reminder** (`versync.versionReminder`) in VS Code Settings:
+
+| Settings tab | Applies to |
+| --- | --- |
+| **User** | All your projects |
+| **Workspace** | The open project only, overriding the User choice |
+
+With several components, changing the version of any one of them is enough. The reminder uses the Git extension included with VS Code, and the project folder must be in a Git repository.
 
 ## Command line
 

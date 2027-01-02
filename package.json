@@ -2,7 +2,7 @@
   "name": "ver-sync",
   "displayName": "Ver-Sync",
   "description": "A VS Code extension that synchronizes version numbers across selected project files.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": "Nouni2",
   "license": "MIT",
   "private": false,
@@ -60,6 +60,12 @@
           "scope": "resource",
           "pattern": "^[^\\u0000-\\u001f\\u007f\\u0085\\u2028\\u2029]*$",
           "markdownDescription": "Default text before the status bar version. Use `v`, `V`, an empty string, or custom text. `{project}` inserts the metadata project name, falling back to the workspace folder name; `{component}` inserts the component name. Include any spaces yourself, for example `{project} v`. No separator is added. A prefix chosen through Manage Project or set as `statusBarPrefix` in `.vscode/versync.json` overrides this setting."
+        },
+        "versync.versionReminder": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Remind you to change the version when new changes appear after a commit and the version is still the committed one. The reminder appears once per commit and can be ignored. Turn it on in the User settings for all projects, or in the Workspace settings for one project."
         },
         "versync.shareWithExtensions": {
           "type": "boolean",

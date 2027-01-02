@@ -48,6 +48,7 @@ function activate(context) {
         vscode.workspace.onDidDeleteFiles(event => event.files.forEach(controller.changed)),
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('versync.statusBarPrefix')) controller.render();
+            if (event.affectsConfiguration('versync.versionReminder')) controller.checkReminder();
             if (event.affectsConfiguration('versync.shareWithExtensions')) updateSharing();
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(controller.workspaceFoldersChanged),

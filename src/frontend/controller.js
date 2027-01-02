@@ -11,6 +11,7 @@ const { input, patternLocation, selectedLocation, sourceLocation, chooseFormat, 
 const { createView } = require('./view');
 const { createPreview } = require('./preview');
 const { createAgents } = require('./agents');
+const { createReminder } = require('./reminder');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -23,6 +24,7 @@ function createController(context) {
     const view = createView(reports, folder => context.workspaceState.get(selectionKey(folder)));
     const preview = createPreview();
     const agents = createAgents(context);
+    const reminder = createReminder(context, folder => storage.read(folder.uri));
 
     function write(action) {
         const result = pendingWrite.then(() => {
@@ -562,12 +564,13 @@ function createController(context) {
             try { await handler(node); }
             catch (error) { await vscode.window.showErrorMessage(`Versync: ${error.message}`); }
         }])),
-        start: workspaceFoldersChanged, workspaceFoldersChanged, changed, render: view.updateStatus,
+        start() { workspaceFoldersChanged(); reminder.start(); },
+        workspaceFoldersChanged, changed, render: view.updateStatus, checkReminder: reminder.check,
         dispose() {
             disposed = true;
             for (const timer of timers.values()) clearTimeout(timer);
             for (const watcher of watchers.values()) watcher.dispose();
-            preview.dispose(); view.dispose();
+            preview.dispose(); view.dispose(); reminder.dispose();
         }
     };
 }
